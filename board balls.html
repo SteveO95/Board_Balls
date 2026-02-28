@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="ru">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>NEON board balls</title>
+		<link
+			href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap"
+			rel="stylesheet"
+		/>
+		<style>
+			* {
+				margin: 0;
+				padding: 0;
+				box-sizing: border-box;
+			}
+
+			body {
+				background: #050510;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				min-height: 100vh;
+				font-family: 'Orbitron', sans-serif;
+				overflow: hidden;
+			}
+
+			.bg-grid {
+				position: fixed;
+				inset: 0;
+				background-image: linear-gradient(
+						rgba(0, 200, 255, 0.04) 1px,
+						transparent 1px
+					),
+					linear-gradient(90deg, rgba(0, 200, 255, 0.04) 1px, transparent 1px);
+				background-size: 40px 40px;
+				pointer-events: none;
+			}
+
+			.wrapper {
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				gap: 16px;
+				position: relative;
+				z-index: 1;
+			}
+
+			.hud {
+				display: flex;
+				justify-content: space-between;
+				width: 480px;
+				font-size: 0.7rem;
+				letter-spacing: 0.12em;
+				color: #00c8ff;
+				text-shadow: 0 0 8px #00c8ff;
+			}
+
+			.hud span {
+				color: #fff;
+			}
+
+			canvas {
+				display: block;
+				border: 1px solid rgba(0, 200, 255, 0.3);
+				box-shadow: 0 0 20px rgba(0, 200, 255, 0.15),
+					0 0 60px rgba(0, 200, 255, 0.05), inset 0 0 40px rgba(0, 0, 0, 0.8);
+				border-radius: 4px;
+				cursor: none;
+			}
+
+			.overlay {
+				position: absolute;
+				inset: 0;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				justify-content: center;
+				gap: 16px;
+				pointer-events: none;
+			}
+
+			.overlay.hidden {
+				display: none;
+			}
+
+			.big-title {
+				font-size: 3rem;
+				font-weight: 900;
+				color: #fff;
+				text-shadow: 0 0 20px #00c8ff, 0 0 40px #00c8ff;
+				letter-spacing: 0.1em;
+				animation: pulse 2s infinite;
+			}
+
+			.sub {
+				font-size: 0.65rem;
+				color: #00c8ff;
+				letter-spacing: 0.2em;
+				text-shadow: 0 0 8px #00c8ff;
+			}
+
+			.play-btn {
+				margin-top: 8px;
+				padding: 10px 32px;
+				background: transparent;
+				border: 1px solid #00c8ff;
+				color: #00c8ff;
+				font-family: 'Orbitron', sans-serif;
+				font-size: 0.75rem;
+				font-weight: 700;
+				letter-spacing: 0.2em;
+				cursor: pointer;
+				pointer-events: all;
+				transition: all 0.2s;
+				text-transform: uppercase;
+				box-shadow: 0 0 15px rgba(0, 200, 255, 0.3);
+			}
+
+			.play-btn:hover {
+				background: rgba(0, 200, 255, 0.1);
+				box-shadow: 0 0 25px rgba(0, 200, 255, 0.5);
+			}
+
+			@keyframes pulse {
+				0%,
+				100% {
+					opacity: 1;
+				}
+				50% {
+					opacity: 0.7;
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<div class="bg-grid"></div>
+		<div class="wrapper">
+			<div class="hud">
+				<div>SCORE: <span id="scoreVal">0</span></div>
+				<div>LEVEL: <span id="levelVal">1</span></div>
+				<div>LIVES: <span id="livesVal">♦ ♦ ♦</span></div>
+			</div>
+			<div style="position: relative">
+				<canvas id="c" width="480" height="520"></canvas>
+				<div class="overlay" id="overlay">
+					<div class="big-title">NEON BREAK</div>
+					<div class="sub">MOVE MOUSE / TOUCH TO CONTROL</div>
+					<button class="play-btn" id="startBtn">START GAME</button>
+				</div>
+			</div>
+		</div>
+
+		<script>
+			const canvas = document.getElementById('c')
+			const ctx = canvas.getContext('2d')
+			const W = canvas.width,
+				H = canvas.height
+
+			let state = 'idle' // idle | playing | dead | win
+			let score = 0,
+				lives = 3,
+				level = 1
+			let animId
+
+			// Paddle
+			const pad = { w: 80, h: 10, x: W / 2 - 40, y: H - 30, speed: 0 }
+
+			// Ball
+			let ball = { x: W / 2, y: H - 60, r: 7, vx: 0, vy: 0 }
+
+			// Blocks
+			const COLS = 8,
+				ROWS = 5
+			const BW = 50,
+				BH = 18,
+				BPX = 6,
+				BPY = 6
+			const OX = (W - (COLS * BW + (COLS - 1) * BPX)) / 2
+			const OY = 50
+			let blocks = []
+
+			const COLORS = [
+				['#ff3e6c', '#ff6b9a'],
+				['#ff8c00', '#ffb347'],
+				['#f0e040', '#fff176'],
+				['#40e0c0', '#80ffee'],
+				['#00c8ff', '#80e4ff'],
+			]
+
+			function initBlocks() {
+				blocks = []
+				for (let r = 0; r < ROWS; r++) {
+					for (let c = 0; c < COLS; c++) {
+						blocks.push({
+							x: OX + c * (BW + BPX),
+							y: OY + r * (BH + BPY),
+							w: BW,
+							h: BH,
+							color: COLORS[r][0],
+							glow: COLORS[r][1],
+							alive: true,
+							hp: r === 0 ? 2 : 1,
+						})
+					}
+				}
+			}
+
+			function resetBall() {
+				ball.x = pad.x + pad.w / 2
+				ball.y = pad.y - ball.r - 2
+				const angle = -Math.PI / 2 + (Math.random() - 0.5) * 0.8
+				const spd = 4.5 + level * 0.4
+				ball.vx = Math.cos(angle) * spd
+				ball.vy = Math.sin(angle) * spd
+			}
+
+			function startGame() {
+				score = 0
+				lives = 3
+				level = 1
+				initBlocks()
+				pad.x = W / 2 - pad.w / 2
+				resetBall()
+				state = 'playing'
+				document.getElementById('overlay').classList.add('hidden')
+				updateHUD()
+			}
+
+			function updateHUD() {
+				document.getElementById('scoreVal').textContent = score
+				document.getElementById('levelVal').textContent = level
+				const hearts = ['♦', '♦', '♦']
+					.map((h, i) => (i < lives ? h : '◇'))
+					.join(' ')
+				document.getElementById('livesVal').textContent = hearts
+			}
+
+			// Mouse / touch
+			canvas.addEventListener('mousemove', e => {
+				const rect = canvas.getBoundingClientRect()
+				const mx = e.clientX - rect.left
+				pad.x = Math.max(0, Math.min(W - pad.w, mx - pad.w / 2))
+			})
+			canvas.addEventListener(
+				'touchmove',
+				e => {
+					e.preventDefault()
+					const rect = canvas.getBoundingClientRect()
+					const mx = e.touches[0].clientX - rect.left
+					pad.x = Math.max(0, Math.min(W - pad.w, mx - pad.w / 2))
+				},
+				{ passive: false }
+			)
+
+			document.getElementById('startBtn').addEventListener('click', startGame)
+
+			// Particles
+			let particles = []
+			function spawnParticles(x, y, color) {
+				for (let i = 0; i < 10; i++) {
+					const angle = Math.random() * Math.PI * 2
+					const spd = 1 + Math.random() * 3
+					particles.push({
+						x,
+						y,
+						vx: Math.cos(angle) * spd,
+						vy: Math.sin(angle) * spd,
+						r: 2 + Math.random() * 2,
+						alpha: 1,
+						color,
+					})
+				}
+			}
+
+			function updateParticles() {
+				for (let i = particles.length - 1; i >= 0; i--) {
+					const p = particles[i]
+					p.x += p.vx
+					p.y += p.vy
+					p.vy += 0.1
+					p.alpha -= 0.04
+					if (p.alpha <= 0) particles.splice(i, 1)
+				}
+			}
+
+			function drawParticles() {
+				particles.forEach(p => {
+					ctx.save()
+					ctx.globalAlpha = p.alpha
+					ctx.fillStyle = p.color
+					ctx.shadowColor = p.color
+					ctx.shadowBlur = 6
+					ctx.beginPath()
+					ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2)
+					ctx.fill()
+					ctx.restore()
+				})
+			}
+
+			// Collision helpers
+			function rectBallCollide(rx, ry, rw, rh) {
+				const cx = Math.max(rx, Math.min(ball.x, rx + rw))
+				const cy = Math.max(ry, Math.min(ball.y, ry + rh))
+				return Math.hypot(ball.x - cx, ball.y - cy) < ball.r
+			}
+
+			function update() {
+				if (state !== 'playing') return
+
+				ball.x += ball.vx
+				ball.y += ball.vy
+
+				// Wall bounce
+				if (ball.x - ball.r < 0) {
+					ball.x = ball.r
+					ball.vx = Math.abs(ball.vx)
+				}
+				if (ball.x + ball.r > W) {
+					ball.x = W - ball.r
+					ball.vx = -Math.abs(ball.vx)
+				}
+				if (ball.y - ball.r < 0) {
+					ball.y = ball.r
+					ball.vy = Math.abs(ball.vy)
+				}
+
+				// Paddle bounce
+				if (rectBallCollide(pad.x, pad.y, pad.w, pad.h) && ball.vy > 0) {
+					const hit = (ball.x - (pad.x + pad.w / 2)) / (pad.w / 2)
+					const angle = hit * 1.1
+					const spd = Math.hypot(ball.vx, ball.vy)
+					ball.vx = Math.sin(angle) * spd
+					ball.vy = -Math.abs(Math.cos(angle) * spd)
+					ball.y = pad.y - ball.r - 1
+				}
+
+				// Block collision
+				let aliveCount = 0
+				for (let b of blocks) {
+					if (!b.alive) continue
+					aliveCount++
+					if (rectBallCollide(b.x, b.y, b.w, b.h)) {
+						b.hp--
+						spawnParticles(b.x + b.w / 2, b.y + b.h / 2, b.glow)
+						if (b.hp <= 0) {
+							b.alive = false
+							score += 10 * level
+							updateHUD()
+						}
+						// Determine which side
+						const fromLeft = ball.x < b.x
+						const fromRight = ball.x > b.x + b.w
+						if (fromLeft || fromRight) ball.vx *= -1
+						else ball.vy *= -1
+						break
+					}
+				}
+
+				// Win level
+				if (aliveCount === 0) {
+					level++
+					initBlocks()
+					resetBall()
+					updateHUD()
+				}
+
+				// Ball lost
+				if (ball.y + ball.r > H) {
+					lives--
+					updateHUD()
+					if (lives <= 0) {
+						state = 'dead'
+						showOverlay('GAME OVER', `SCORE: ${score}`, 'PLAY AGAIN')
+					} else {
+						resetBall()
+						ball.vy = 0
+						ball.vx = 0
+						// Relaunch after brief pause
+						setTimeout(() => {
+							if (state === 'playing') resetBall()
+						}, 600)
+					}
+				}
+
+				updateParticles()
+			}
+
+			function showOverlay(title, sub, btn) {
+				const ov = document.getElementById('overlay')
+				ov.classList.remove('hidden')
+				ov.querySelector('.big-title').textContent = title
+				ov.querySelector('.sub').textContent = sub
+				ov.querySelector('.play-btn').textContent = btn
+			}
+
+			function drawPaddle() {
+				const g = ctx.createLinearGradient(
+					pad.x,
+					pad.y,
+					pad.x + pad.w,
+					pad.y + pad.h
+				)
+				g.addColorStop(0, '#00c8ff')
+				g.addColorStop(1, '#0088cc')
+				ctx.fillStyle = g
+				ctx.shadowColor = '#00c8ff'
+				ctx.shadowBlur = 15
+				ctx.beginPath()
+				ctx.roundRect(pad.x, pad.y, pad.w, pad.h, 5)
+				ctx.fill()
+				ctx.shadowBlur = 0
+			}
+
+			function drawBall() {
+				ctx.save()
+				ctx.shadowColor = '#fff'
+				ctx.shadowBlur = 20
+				const g = ctx.createRadialGradient(
+					ball.x - 2,
+					ball.y - 2,
+					1,
+					ball.x,
+					ball.y,
+					ball.r
+				)
+				g.addColorStop(0, '#ffffff')
+				g.addColorStop(1, '#00c8ff')
+				ctx.fillStyle = g
+				ctx.beginPath()
+				ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2)
+				ctx.fill()
+				ctx.restore()
+			}
+
+			function drawBlocks() {
+				blocks.forEach(b => {
+					if (!b.alive) return
+					ctx.save()
+					ctx.shadowColor = b.glow
+					ctx.shadowBlur = b.hp > 1 ? 12 : 8
+					const g = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h)
+					g.addColorStop(0, b.color)
+					g.addColorStop(1, b.hp > 1 ? '#fff' : b.color)
+					ctx.fillStyle = g
+					ctx.beginPath()
+					ctx.roundRect(b.x, b.y, b.w, b.h, 3)
+					ctx.fill()
+					if (b.hp > 1) {
+						ctx.strokeStyle = 'rgba(255,255,255,0.6)'
+						ctx.lineWidth = 1.5
+						ctx.stroke()
+					}
+					ctx.restore()
+				})
+			}
+
+			function draw() {
+				ctx.clearRect(0, 0, W, H)
+
+				// Background
+				ctx.fillStyle = '#050510'
+				ctx.fillRect(0, 0, W, H)
+
+				// Subtle salines
+				for (let y = 0; y < H; y += 4) {
+					ctx.fillStyle = 'rgba(0,0,0,0.15)'
+					ctx.fillRect(0, y, W, 2)
+				}
+
+				drawBlocks()
+				drawPaddle()
+				if (state === 'playing' || state === 'dead') drawBall()
+				drawParticles()
+
+				// Vignette
+				const vg = ctx.createRadialGradient(
+					W / 2,
+					H / 2,
+					H * 0.3,
+					W / 2,
+					H / 2,
+					H * 0.8
+				)
+				vg.addColorStop(0, 'transparent')
+				vg.addColorStop(1, 'rgba(0,0,0,0.5)')
+				ctx.fillStyle = vg
+				ctx.fillRect(0, 0, W, H)
+			}
+
+			function loop() {
+				update()
+				draw()
+				animId = requestAnimationFrame(loop)
+			}
+
+			// Reset on play again
+			document
+				.getElementById('startBtn')
+				.addEventListener('click', startGame, true)
+
+			loop()
+		</script>
+	</body>
+</html>
